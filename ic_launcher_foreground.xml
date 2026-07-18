@@ -1,189 +1,66 @@
 package com.pedro.pendientes;
 
-import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.Intent;
-import android.net.Uri;
-import android.os.Bundle;
-import android.text.InputType;
-import android.view.Gravity;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.ImageButton;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import android.widget.Toast;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.LruCache;
+import android.widget.ImageView;
 
-import java.io.BufferedReader;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
+import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-public class SettingsActivity extends Activity {
-    private static final int EXPORT_BACKUP = 1001;
-    private static final int IMPORT_BACKUP = 1002;
-    private EditText tokenField;
+final class ImageLoader {
+    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(4);
+    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(12);
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        Ui.prepare(this);
-        render();
-    }
+    private ImageLoader() {}
 
-    private void render() {
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout root = Ui.vertical(this);
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        ImageButton back = Ui.iconButton(this, android.R.drawable.ic_media_previous, "Volver");
-        back.setOnClickListener(v -> finish());
-        toolbar.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)));
-        TextView title = Ui.text(this, "Configuración", 23, Ui.WHITE, true);
-        toolbar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Ui.margin(title, 14, 0, 0, 0);
-        root.addView(toolbar, Ui.matchWrap());
-
-        TextView searchTitle = Ui.text(this, "BUSCADOR AUTOMÁTICO", 13, Ui.GOLD, true);
-        searchTitle.setLetterSpacing(0.1f);
-        root.addView(searchTitle, Ui.matchWrap());
-        Ui.margin(searchTitle, 0, 30, 0, 8);
-
-        TextView explanation = Ui.text(this,
-                "Pendientes utiliza TMDB para localizar títulos, carteles, sinopsis y tráileres en español. Necesitas pegar una vez tu token gratuito de lectura.",
-                15, Ui.MUTED, false);
-        explanation.setLineSpacing(0, 1.15f);
-        root.addView(explanation, Ui.matchWrap());
-
-        tokenField = new EditText(this);
-        tokenField.setText(Repository.getToken(this));
-        tokenField.setHint("API Read Access Token de TMDB");
-        tokenField.setHintTextColor(Ui.MUTED);
-        tokenField.setTextColor(Ui.WHITE);
-        tokenField.setTextSize(14);
-        tokenField.setSingleLine(true);
-        tokenField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        tokenField.setPadding(Ui.dp(this, 15), 0, Ui.dp(this, 15), 0);
-        tokenField.setBackground(Ui.bordered(Ui.SURFACE, Ui.SURFACE_ALT, Ui.dp(this, 13), Ui.dp(this, 1)));
-        root.addView(tokenField, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 58)));
-        Ui.margin(tokenField, 0, 16, 0, 10);
-
-        LinearLayout tokenActions = new LinearLayout(this);
-        Button getToken = Ui.button(this, "Obtener token", Ui.SURFACE_ALT);
-        getToken.setOnClickListener(v -> openUrl("https://www.themoviedb.org/settings/api"));
-        tokenActions.addView(getToken, weighted(0, 5));
-        Button saveToken = Ui.button(this, "Guardar", Ui.RED);
-        saveToken.setOnClickListener(v -> {
-            Repository.setToken(this, tokenField.getText().toString());
-            Toast.makeText(this, "Buscador configurado", Toast.LENGTH_SHORT).show();
-        });
-        tokenActions.addView(saveToken, weighted(5, 0));
-        root.addView(tokenActions, Ui.matchWrap());
-
-        TextView backupTitle = Ui.text(this, "COPIA DE SEGURIDAD", 13, Ui.GOLD, true);
-        backupTitle.setLetterSpacing(0.1f);
-        root.addView(backupTitle, Ui.matchWrap());
-        Ui.margin(backupTitle, 0, 38, 0, 8);
-
-        TextView backupText = Ui.text(this,
-                "Guarda tus películas y series en un archivo o recupera una copia anterior. El token no se incluye.",
-                15, Ui.MUTED, false);
-        root.addView(backupText, Ui.matchWrap());
-
-        Button export = Ui.button(this, "Exportar copia", Ui.SURFACE_ALT);
-        export.setOnClickListener(v -> exportBackup());
-        root.addView(export, Ui.matchWrap());
-        Ui.margin(export, 0, 16, 0, 10);
-
-        Button importButton = Ui.button(this, "Importar copia", Ui.SURFACE_ALT);
-        importButton.setOnClickListener(v -> confirmImport());
-        root.addView(importButton, Ui.matchWrap());
-
-        TextView creditsTitle = Ui.text(this, "FUENTES", 13, Ui.GOLD, true);
-        creditsTitle.setLetterSpacing(0.1f);
-        root.addView(creditsTitle, Ui.matchWrap());
-        Ui.margin(creditsTitle, 0, 38, 0, 8);
-
-        TextView credits = Ui.text(this,
-                "Datos e imágenes proporcionados por TMDB. Esta aplicación no está avalada ni certificada por TMDB. Información de disponibilidad proporcionada por JustWatch a través de TMDB.\n\nPendientes · versión 1.0",
-                13, Ui.MUTED, false);
-        credits.setLineSpacing(0, 1.15f);
-        root.addView(credits, Ui.matchWrap());
-        Ui.margin(credits, 0, 0, 0, 24);
-
-        setContentView(scroll);
-    }
-
-    private LinearLayout.LayoutParams weighted(int left, int right) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f);
-        params.setMargins(Ui.dp(this, left), 0, Ui.dp(this, right), 0);
-        return params;
-    }
-
-    private void exportBackup() {
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE, "Pendientes-copia.json");
-        startActivityForResult(intent, EXPORT_BACKUP);
-    }
-
-    private void confirmImport() {
-        new AlertDialog.Builder(this)
-                .setTitle("Importar copia")
-                .setMessage("La copia sustituirá las listas actuales de películas y series.")
-                .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Continuar", (dialog, which) -> {
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("application/json");
-                    startActivityForResult(intent, IMPORT_BACKUP);
-                })
-                .show();
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        Uri uri = data.getData();
-        try {
-            if (requestCode == EXPORT_BACKUP) {
-                try (OutputStream output = getContentResolver().openOutputStream(uri)) {
-                    if (output == null) throw new IllegalStateException("No se pudo crear el archivo");
-                    output.write(Repository.exportJson(this).getBytes(StandardCharsets.UTF_8));
-                }
-                Toast.makeText(this, "Copia guardada", Toast.LENGTH_LONG).show();
-            } else if (requestCode == IMPORT_BACKUP) {
-                Repository.importJson(this, readText(uri));
-                Toast.makeText(this, "Listas recuperadas", Toast.LENGTH_LONG).show();
+    static void load(ImageView view, String url) {
+        view.setTag(url);
+        view.setImageDrawable(null);
+        view.setBackground(Ui.rounded(Ui.SURFACE_ALT, Ui.dp(view.getContext(), 16)));
+        if (url == null || url.trim().isEmpty()) {
+            view.setImageResource(android.R.drawable.ic_menu_gallery);
+            view.setColorFilter(Ui.MUTED);
+            return;
+        }
+        view.clearColorFilter();
+        Bitmap cached = CACHE.get(url);
+        if (cached != null) {
+            view.setImageBitmap(cached);
+            return;
+        }
+        WeakReference<ImageView> reference = new WeakReference<>(view);
+        EXECUTOR.execute(() -> {
+            Bitmap bitmap = download(url);
+            if (bitmap == null) return;
+            CACHE.put(url, bitmap);
+            ImageView target = reference.get();
+            if (target != null) {
+                target.post(() -> {
+                    if (url.equals(target.getTag())) target.setImageBitmap(bitmap);
+                });
             }
-        } catch (Exception error) {
-            Toast.makeText(this, "No se pudo completar: " + error.getMessage(), Toast.LENGTH_LONG).show();
-        }
+        });
     }
 
-    private String readText(Uri uri) throws Exception {
-        StringBuilder text = new StringBuilder();
-        try (InputStream input = getContentResolver().openInputStream(uri);
-             BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) text.append(line).append('\n');
-        }
-        return text.toString();
-    }
-
-    private void openUrl(String value) {
+    private static Bitmap download(String value) {
+        HttpURLConnection connection = null;
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(value)));
-        } catch (Exception error) {
-            Toast.makeText(this, "No se pudo abrir la página", Toast.LENGTH_SHORT).show();
+            connection = (HttpURLConnection) new URL(value).openConnection();
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(15_000);
+            connection.setRequestProperty("User-Agent", "Pendientes/1.0 Android");
+            try (InputStream input = connection.getInputStream()) {
+                return BitmapFactory.decodeStream(input);
+            }
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
         }
     }
 }

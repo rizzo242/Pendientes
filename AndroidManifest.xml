@@ -1,66 +1,78 @@
 package com.pedro.pendientes;
 
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.util.LruCache;
-import android.widget.ImageView;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
-import java.io.InputStream;
-import java.lang.ref.WeakReference;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 
-final class ImageLoader {
-    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(4);
-    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(12);
+final class MediaItem {
+    static final String MOVIE = "movie";
+    static final String SERIES = "tv";
 
-    private ImageLoader() {}
+    String id = UUID.randomUUID().toString();
+    int tmdbId;
+    String type = MOVIE;
+    String title = "";
+    String originalTitle = "";
+    String year = "";
+    String genre = "";
+    String person = "";
+    String platform = "";
+    String synopsis = "";
+    String posterUrl = "";
+    String trailerUrl = "";
+    String filmAffinityUrl = "";
+    final List<String> posterOptions = new ArrayList<>();
 
-    static void load(ImageView view, String url) {
-        view.setTag(url);
-        view.setImageDrawable(null);
-        view.setBackground(Ui.rounded(Ui.SURFACE_ALT, Ui.dp(view.getContext(), 16)));
-        if (url == null || url.trim().isEmpty()) {
-            view.setImageResource(android.R.drawable.ic_menu_gallery);
-            view.setColorFilter(Ui.MUTED);
-            return;
-        }
-        view.clearColorFilter();
-        Bitmap cached = CACHE.get(url);
-        if (cached != null) {
-            view.setImageBitmap(cached);
-            return;
-        }
-        WeakReference<ImageView> reference = new WeakReference<>(view);
-        EXECUTOR.execute(() -> {
-            Bitmap bitmap = download(url);
-            if (bitmap == null) return;
-            CACHE.put(url, bitmap);
-            ImageView target = reference.get();
-            if (target != null) {
-                target.post(() -> {
-                    if (url.equals(target.getTag())) target.setImageBitmap(bitmap);
-                });
-            }
-        });
+    JSONObject toJson() throws JSONException {
+        JSONObject json = new JSONObject();
+        json.put("id", id);
+        json.put("tmdbId", tmdbId);
+        json.put("type", type);
+        json.put("title", title);
+        json.put("originalTitle", originalTitle);
+        json.put("year", year);
+        json.put("genre", genre);
+        json.put("person", person);
+        json.put("platform", platform);
+        json.put("synopsis", synopsis);
+        json.put("posterUrl", posterUrl);
+        json.put("trailerUrl", trailerUrl);
+        json.put("filmAffinityUrl", filmAffinityUrl);
+        JSONArray posters = new JSONArray();
+        for (String poster : posterOptions) posters.put(poster);
+        json.put("posterOptions", posters);
+        return json;
     }
 
-    private static Bitmap download(String value) {
-        HttpURLConnection connection = null;
-        try {
-            connection = (HttpURLConnection) new URL(value).openConnection();
-            connection.setConnectTimeout(10_000);
-            connection.setReadTimeout(15_000);
-            connection.setRequestProperty("User-Agent", "Pendientes/1.0 Android");
-            try (InputStream input = connection.getInputStream()) {
-                return BitmapFactory.decodeStream(input);
+    static MediaItem fromJson(JSONObject json) {
+        MediaItem item = new MediaItem();
+        item.id = json.optString("id", UUID.randomUUID().toString());
+        item.tmdbId = json.optInt("tmdbId", 0);
+        item.type = json.optString("type", MOVIE);
+        item.title = json.optString("title", "");
+        item.originalTitle = json.optString("originalTitle", "");
+        item.year = json.optString("year", "");
+        item.genre = json.optString("genre", "");
+        item.person = json.optString("person", "");
+        item.platform = json.optString("platform", "");
+        item.synopsis = json.optString("synopsis", "");
+        item.posterUrl = json.optString("posterUrl", "");
+        item.trailerUrl = json.optString("trailerUrl", "");
+        item.filmAffinityUrl = json.optString("filmAffinityUrl", "");
+        JSONArray posters = json.optJSONArray("posterOptions");
+        if (posters != null) {
+            for (int i = 0; i < posters.length(); i++) {
+                String poster = posters.optString(i, "");
+                if (!poster.trim().isEmpty()) item.posterOptions.add(poster);
             }
-        } catch (Exception ignored) {
-            return null;
-        } finally {
-            if (connection != null) connection.disconnect();
         }
+        if (!item.posterUrl.trim().isEmpty() && !item.posterOptions.contains(item.posterUrl)) {
+            item.posterOptions.add(0, item.posterUrl);
+        }
+        return item;
     }
 }

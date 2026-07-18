@@ -1,106 +1,141 @@
 package com.pedro.pendientes;
 
-import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.Intent;
-import android.os.Bundle;
-import android.view.Gravity;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.ImageButton;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.content.Context;
+import android.content.SharedPreferences;
 
-public class MainActivity extends Activity {
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        Ui.prepare(this);
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+final class Repository {
+    private static final String PREFS = "pendientes_data";
+    private static final String TOKEN = "tmdb_token";
+
+    private Repository() {}
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        render();
+    private static String key(String type) {
+        return MediaItem.SERIES.equals(type) ? "items_series" : "items_movies";
     }
 
-    private void render() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        LinearLayout root = Ui.vertical(this);
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = Ui.text(this, "PENDIENTES", 22, Ui.WHITE, true);
-        brand.setLetterSpacing(0.12f);
-        toolbar.addView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        ImageButton settings = Ui.iconButton(this, android.R.drawable.ic_menu_preferences, "Configuración");
-        settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        toolbar.addView(settings, new LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)));
-        root.addView(toolbar, Ui.matchWrap());
-
-        TextView headline = Ui.text(this, "¿Qué quieres ver después?", 30, Ui.WHITE, true);
-        headline.setGravity(Gravity.CENTER);
-        root.addView(headline, Ui.matchWrap());
-        Ui.margin(headline, 0, 54, 0, 6);
-
-        TextView subtitle = Ui.text(this, "Tu lista personal, ordenada por ganas.", 16, Ui.MUTED, false);
-        subtitle.setGravity(Gravity.CENTER);
-        root.addView(subtitle, Ui.matchWrap());
-        Ui.margin(subtitle, 0, 0, 0, 36);
-
-        int movies = Repository.getItems(this, MediaItem.MOVIE).size();
-        int series = Repository.getItems(this, MediaItem.SERIES).size();
-        root.addView(categoryButton("PELÍCULAS", movies, MediaItem.MOVIE));
-        root.addView(categoryButton("SERIES", series, MediaItem.SERIES));
-
-        Button add = Ui.button(this, "+  Añadir un título", Ui.RED);
-        add.setOnClickListener(v -> chooseCategory());
-        root.addView(add, Ui.matchWrap());
-        Ui.margin(add, 0, 26, 0, 0);
-
-        TextView local = Ui.text(this,
-                "La lista se guarda únicamente en este móvil. Puedes crear una copia desde Configuración.",
-                13, Ui.MUTED, false);
-        local.setGravity(Gravity.CENTER);
-        root.addView(local, Ui.matchWrap());
-        Ui.margin(local, 10, 26, 10, 16);
-
-        setContentView(scroll);
+    static synchronized List<MediaItem> getItems(Context context, String type) {
+        List<MediaItem> items = new ArrayList<>();
+        String raw = prefs(context).getString(key(type), "[]");
+        try {
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length(); i++) {
+                items.add(MediaItem.fromJson(array.getJSONObject(i)));
+            }
+        } catch (JSONException ignored) {
+            // Una copia dañada no debe impedir abrir la aplicación.
+        }
+        return items;
     }
 
-    private Button categoryButton(String title, int count, String type) {
-        String suffix = count == 1 ? "1 título pendiente" : count + " títulos pendientes";
-        Button button = Ui.button(this, title + "\n" + suffix, Ui.SURFACE);
-        button.setTextSize(22);
-        button.setMinHeight(Ui.dp(this, 132));
-        button.setBackground(Ui.bordered(Ui.SURFACE, Ui.SURFACE_ALT, Ui.dp(this, 22), Ui.dp(this, 1)));
-        button.setOnClickListener(v -> openCategory(type, null));
-        LinearLayout.LayoutParams params = Ui.matchWrap();
-        params.setMargins(0, 0, 0, Ui.dp(this, 16));
-        button.setLayoutParams(params);
-        return button;
+    static synchronized void saveItems(Context context, String type, List<MediaItem> items) {
+        JSONArray array = new JSONArray();
+        for (MediaItem item : items) {
+            try {
+                array.put(item.toJson());
+            } catch (JSONException ignored) {}
+        }
+        prefs(context).edit().putString(key(type), array.toString()).apply();
     }
 
-    private void chooseCategory() {
-        new AlertDialog.Builder(this)
-                .setTitle("¿Qué quieres añadir?")
-                .setItems(new String[]{"Película", "Serie"}, (dialog, which) -> {
-                    String type = which == 0 ? MediaItem.MOVIE : MediaItem.SERIES;
-                    Intent intent = new Intent(this, SearchActivity.class);
-                    intent.putExtra("type", type);
-                    startActivity(intent);
-                })
-                .show();
+    static synchronized void add(Context context, MediaItem item) {
+        List<MediaItem> items = getItems(context, item.type);
+        items.add(item);
+        saveItems(context, item.type, items);
     }
 
-    private void openCategory(String type, String itemId) {
-        Intent intent = new Intent(this, DetailActivity.class);
-        intent.putExtra("type", type);
-        if (itemId != null) intent.putExtra("itemId", itemId);
-        startActivity(intent);
+    static synchronized boolean containsTmdb(Context context, String type, int tmdbId) {
+        if (tmdbId <= 0) return false;
+        for (MediaItem item : getItems(context, type)) {
+            if (item.tmdbId == tmdbId) return true;
+        }
+        return false;
+    }
+
+    static synchronized MediaItem find(Context context, String type, String id) {
+        for (MediaItem item : getItems(context, type)) {
+            if (item.id.equals(id)) return item;
+        }
+        return null;
+    }
+
+    static synchronized void update(Context context, MediaItem changed) {
+        List<MediaItem> items = getItems(context, changed.type);
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i).id.equals(changed.id)) {
+                items.set(i, changed);
+                saveItems(context, changed.type, items);
+                return;
+            }
+        }
+    }
+
+    static synchronized void delete(Context context, String type, String id) {
+        List<MediaItem> items = getItems(context, type);
+        items.removeIf(item -> item.id.equals(id));
+        saveItems(context, type, items);
+    }
+
+    static synchronized int move(Context context, String type, String id, int delta) {
+        List<MediaItem> items = getItems(context, type);
+        int from = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i).id.equals(id)) {
+                from = i;
+                break;
+            }
+        }
+        if (from < 0) return 0;
+        int to = Math.max(0, Math.min(items.size() - 1, from + delta));
+        if (from != to) {
+            MediaItem item = items.remove(from);
+            items.add(to, item);
+            saveItems(context, type, items);
+        }
+        return to;
+    }
+
+    static String getToken(Context context) {
+        return prefs(context).getString(TOKEN, "").trim();
+    }
+
+    static void setToken(Context context, String value) {
+        String clean = value == null ? "" : value.trim();
+        if (clean.regionMatches(true, 0, "Bearer ", 0, 7)) clean = clean.substring(7).trim();
+        prefs(context).edit().putString(TOKEN, clean).apply();
+    }
+
+    static synchronized String exportJson(Context context) throws JSONException {
+        JSONObject root = new JSONObject();
+        root.put("format", "Pendientes");
+        root.put("version", 1);
+        root.put("movies", new JSONArray(prefs(context).getString(key(MediaItem.MOVIE), "[]")));
+        root.put("series", new JSONArray(prefs(context).getString(key(MediaItem.SERIES), "[]")));
+        return root.toString(2);
+    }
+
+    static synchronized void importJson(Context context, String raw) throws JSONException {
+        JSONObject root = new JSONObject(raw);
+        if (!"Pendientes".equals(root.optString("format"))) {
+            throw new JSONException("El archivo no es una copia de Pendientes");
+        }
+        JSONArray movies = root.getJSONArray("movies");
+        JSONArray series = root.getJSONArray("series");
+        for (int i = 0; i < movies.length(); i++) MediaItem.fromJson(movies.getJSONObject(i));
+        for (int i = 0; i < series.length(); i++) MediaItem.fromJson(series.getJSONObject(i));
+        prefs(context).edit()
+                .putString(key(MediaItem.MOVIE), movies.toString())
+                .putString(key(MediaItem.SERIES), series.toString())
+                .apply();
     }
 }

@@ -1,0 +1,106 @@
+package com.pedro.pendientes;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+public class MainActivity extends Activity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Ui.prepare(this);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        render();
+    }
+
+    private void render() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = Ui.vertical(this);
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brand = Ui.text(this, "PENDIENTES", 22, Ui.WHITE, true);
+        brand.setLetterSpacing(0.12f);
+        toolbar.addView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ImageButton settings = Ui.iconButton(this, android.R.drawable.ic_menu_preferences, "Configuración");
+        settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        toolbar.addView(settings, new LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)));
+        root.addView(toolbar, Ui.matchWrap());
+
+        TextView headline = Ui.text(this, "¿Qué quieres ver después?", 30, Ui.WHITE, true);
+        headline.setGravity(Gravity.CENTER);
+        root.addView(headline, Ui.matchWrap());
+        Ui.margin(headline, 0, 54, 0, 6);
+
+        TextView subtitle = Ui.text(this, "Tu lista personal, ordenada por ganas.", 16, Ui.MUTED, false);
+        subtitle.setGravity(Gravity.CENTER);
+        root.addView(subtitle, Ui.matchWrap());
+        Ui.margin(subtitle, 0, 0, 0, 36);
+
+        int movies = Repository.getItems(this, MediaItem.MOVIE).size();
+        int series = Repository.getItems(this, MediaItem.SERIES).size();
+        root.addView(categoryButton("PELÍCULAS", movies, MediaItem.MOVIE));
+        root.addView(categoryButton("SERIES", series, MediaItem.SERIES));
+
+        Button add = Ui.button(this, "+  Añadir un título", Ui.RED);
+        add.setOnClickListener(v -> chooseCategory());
+        root.addView(add, Ui.matchWrap());
+        Ui.margin(add, 0, 26, 0, 0);
+
+        TextView local = Ui.text(this,
+                "La lista se guarda únicamente en este móvil. Puedes crear una copia desde Configuración.",
+                13, Ui.MUTED, false);
+        local.setGravity(Gravity.CENTER);
+        root.addView(local, Ui.matchWrap());
+        Ui.margin(local, 10, 26, 10, 16);
+
+        setContentView(scroll);
+    }
+
+    private Button categoryButton(String title, int count, String type) {
+        String suffix = count == 1 ? "1 título pendiente" : count + " títulos pendientes";
+        Button button = Ui.button(this, title + "\n" + suffix, Ui.SURFACE);
+        button.setTextSize(22);
+        button.setMinHeight(Ui.dp(this, 132));
+        button.setBackground(Ui.bordered(Ui.SURFACE, Ui.SURFACE_ALT, Ui.dp(this, 22), Ui.dp(this, 1)));
+        button.setOnClickListener(v -> openCategory(type, null));
+        LinearLayout.LayoutParams params = Ui.matchWrap();
+        params.setMargins(0, 0, 0, Ui.dp(this, 16));
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    private void chooseCategory() {
+        new AlertDialog.Builder(this)
+                .setTitle("¿Qué quieres añadir?")
+                .setItems(new String[]{"Película", "Serie"}, (dialog, which) -> {
+                    String type = which == 0 ? MediaItem.MOVIE : MediaItem.SERIES;
+                    Intent intent = new Intent(this, SearchActivity.class);
+                    intent.putExtra("type", type);
+                    startActivity(intent);
+                })
+                .show();
+    }
+
+    private void openCategory(String type, String itemId) {
+        Intent intent = new Intent(this, DetailActivity.class);
+        intent.putExtra("type", type);
+        if (itemId != null) intent.putExtra("itemId", itemId);
+        startActivity(intent);
+    }
+}

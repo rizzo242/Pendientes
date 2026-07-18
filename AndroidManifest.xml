@@ -1,0 +1,66 @@
+package com.pedro.pendientes;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.LruCache;
+import android.widget.ImageView;
+
+import java.io.InputStream;
+import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+final class ImageLoader {
+    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(4);
+    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(12);
+
+    private ImageLoader() {}
+
+    static void load(ImageView view, String url) {
+        view.setTag(url);
+        view.setImageDrawable(null);
+        view.setBackground(Ui.rounded(Ui.SURFACE_ALT, Ui.dp(view.getContext(), 16)));
+        if (url == null || url.trim().isEmpty()) {
+            view.setImageResource(android.R.drawable.ic_menu_gallery);
+            view.setColorFilter(Ui.MUTED);
+            return;
+        }
+        view.clearColorFilter();
+        Bitmap cached = CACHE.get(url);
+        if (cached != null) {
+            view.setImageBitmap(cached);
+            return;
+        }
+        WeakReference<ImageView> reference = new WeakReference<>(view);
+        EXECUTOR.execute(() -> {
+            Bitmap bitmap = download(url);
+            if (bitmap == null) return;
+            CACHE.put(url, bitmap);
+            ImageView target = reference.get();
+            if (target != null) {
+                target.post(() -> {
+                    if (url.equals(target.getTag())) target.setImageBitmap(bitmap);
+                });
+            }
+        });
+    }
+
+    private static Bitmap download(String value) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(value).openConnection();
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(15_000);
+            connection.setRequestProperty("User-Agent", "Pendientes/1.0 Android");
+            try (InputStream input = connection.getInputStream()) {
+                return BitmapFactory.decodeStream(input);
+            }
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+}
